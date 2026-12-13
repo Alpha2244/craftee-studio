@@ -1,0 +1,122 @@
+[
+  {
+    "what": "reels not yet vision-analysed",
+    "count": 94,
+    "fix": "keep running the workflow (stage cuts)"
+  },
+  {
+    "what": "reels without dense frames: camera motion can't be measured",
+    "count": 37,
+    "fix": "run the workflow once with with_video=true (re-downloads reels, measures at 12 fps)"
+  },
+  {
+    "what": "expressions with fewer than 5 samples",
+    "detail": {
+      "determined": 3,
+      "cry": 3,
+      "sleepy": 3,
+      "excited": 2,
+      "big_smile": 2
+    },
+    "fix": "more reels analysed, or send reels that use these faces"
+  },
+  {
+    "what": "actions with fewer than 5 samples",
+    "detail": {
+      "fall": 2,
+      "ride": 2,
+      "stumble": 2,
+      "push_pull": 2,
+      "jump": 2,
+      "carry": 1,
+      "dance": 1,
+      "point": 1,
+      "crouch": 1
+    },
+    "fix": "more reels analysed"
+  },
+  {
+    "what": "outfit looks seen only once",
+    "count": 64,
+    "ids": [
+      "look_238",
+      "look_239",
+      "look_240",
+      "look_241",
+      "look_242",
+      "look_243",
+      "look_244",
+      "look_245",
+      "look_246",
+      "look_247",
+      "look_248",
+      "look_249",
+      "look_250",
+      "look_251",
+      "look_252",
+      "look_253",
+      "look_254",
+      "look_255",
+      "look_256",
+      "look_257",
+      "look_258",
+      "look_259",
+      "look_260",
+      "look_261",
+      "look_262",
+      "look_263",
+      "look_264",
+      "look_265",
+      "look_266",
+      "look_267"
+    ]
+  },
+  {
+    "what": "looks with no front-facing reference",
+    "count": 29,
+    "ids": [
+      "look_165",
+      "look_176",
+      "look_102",
+      "look_205",
+      "look_213",
+      "look_058",
+      "look_221",
+      "look_222",
+      "look_228",
+      "look_087",
+      "look_231",
+      "look_238",
+      "look_239",
+      "look_250",
+      "look_252",
+      "look_256",
+      "look_258",
+      "look_262",
+      "look_264",
+      "look_270",
+      "look_275",
+      "look_282",
+      "look_284",
+      "look_285",
+      "look_287",
+      "look_295",
+      "look_296",
+      "look_297",
+      "look_299"
+    ]
+  },
+  {
+    "what": "places with fewer than 2 clean reference frames",
+    "count": 3,
+    "ids": [
+      "layered_valley_biome",
+      "grassland_meadow",
+      "dirt_farmland"
+    ]
+  },
+  {
+    "what": "voice, captions, music, sound effects",
+    "note": "intentionally not captured yet"
+  }
+]

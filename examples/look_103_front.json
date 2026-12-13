@@ -1,0 +1,4 @@
+{"width":540,"height":960,"fps":30,"duration":1,
+ "world":{"sky_top":"#dfe6ee","sky_bottom":"#eef1f4","ground":"#c9ccd1","props":[]},
+ "characters":[{"id":"hero","x0":0,"z0":0,"face_dir":0,"look":{"skin":"#9e8463","hair":"#150d0b","hair_style":"messy_short","top":"#42008b","bottom":"#060606","sleeves":"short","pockets":true},"actions":[]}],
+ "shots":[{"t0":0,"t1":1,"size":"mcu","motion":"static","target":"hero"}]}

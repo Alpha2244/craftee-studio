@@ -1,0 +1,110 @@
+name: Make video
+on:
+  workflow_dispatch:
+    inputs:
+      idea:
+        description: "Video idea (one line)"
+        required: true
+        default: "Two friends find a giant egg in the backyard"
+      script:
+        description: "Optional: your own script, one line per sentence (leave empty to let AI write it)"
+        required: false
+        default: ""
+      quality:
+        description: "Render size: 1.0 = 720x1280, 0.75 = faster"
+        required: false
+        default: "1.0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      chunks: ${{ steps.mk.outputs.chunks }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - run: pip install -r requirements.txt && sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
+      - name: Script (AI director)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          IDEA: ${{ inputs.idea }}
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          mkdir -p out
+          if [ -n "$SCRIPT" ]; then printf '%s\n' "$SCRIPT" > out/own_script.txt; python pipeline/director.py "$IDEA" out/script.json --script-file out/own_script.txt
+          else python pipeline/director.py "$IDEA" out/script.json; fi
+      - name: Voice (free TTS)
+        run: python pipeline/voice.py out/script.json out
+      - name: Plan shots and split into chunks
+        run: python pipeline/plan.py out --max-chunks 20 --scale ${{ inputs.quality }}
+      - id: mk
+        run: echo "chunks=$(python -c "import json;print(json.dumps([c['id'] for c in json.load(open('out/chunks.json'))]))")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan
+          path: out
+          retention-days: 3
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: ${{ fromJson(needs.plan.outputs.chunks) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - run: pip install playwright && sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Browser (use Chrome if present, otherwise install Chromium)
+        run: which google-chrome || playwright install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: out
+
+      - name: Render this chunk
+        run: python pipeline/render_chunk.py out ${{ matrix.chunk }} chunks/chunk_$(printf '%02d' ${{ matrix.chunk }}).mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.chunk }}
+          path: chunks
+          retention-days: 1
+
+  merge:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: out
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          path: chunks
+          merge-multiple: true
+
+      - name: Join chunks and voice
+        run: mkdir -p final && python pipeline/merge.py out chunks final/video.mp4
+      - name: Caption in the run summary
+        run: python -c "import json;d=json.load(open('out/script.json'));print('### '+d.get('title',''));print(d.get('caption',''))" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-video
+          path: final/video.mp4
+          retention-days: 14

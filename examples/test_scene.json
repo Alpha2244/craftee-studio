@@ -1,0 +1,124 @@
+{
+ "width": 720,
+ "height": 1280,
+ "fps": 30,
+ "duration": 5,
+ "world": {
+  "sky_top": "#2f86d6",
+  "sky_bottom": "#cfe6f0",
+  "ground": "#5f8f40",
+  "props": [
+   {
+    "type": "hill",
+    "x": -30,
+    "z": -60,
+    "w": 50,
+    "h": 16,
+    "d": 30,
+    "color": "#6d9a48"
+   },
+   {
+    "type": "hill",
+    "x": 35,
+    "z": -70,
+    "w": 60,
+    "h": 22,
+    "d": 30,
+    "color": "#5b8a3c"
+   },
+   {
+    "type": "mountain",
+    "x": -18,
+    "z": -95,
+    "w": 30,
+    "h": 45,
+    "color": "#8a8a8a"
+   },
+   {
+    "type": "tree",
+    "x0": -40,
+    "x1": 40,
+    "z0": -45,
+    "z1": -12,
+    "count": 22,
+    "scale": 1.4
+   },
+   {
+    "type": "house",
+    "x": 14,
+    "z": -26,
+    "w": 14,
+    "h": 9,
+    "d": 10,
+    "color": "#f1e6b9"
+   },
+   {
+    "type": "fence",
+    "x": -12,
+    "z": -6,
+    "len": 16
+   }
+  ]
+ },
+ "characters": [
+  {
+   "id": "hero",
+   "x0": -6,
+   "z0": 0,
+   "face_dir": -0.25,
+   "look": {
+    "skin": "#d9b48f",
+    "hair": "#3a2a22",
+    "hair_style": "messy_short",
+    "top": "#47008f",
+    "bottom": "#14100e",
+    "sleeves": "short",
+    "pockets": true
+   },
+   "actions": [
+    {
+     "type": "walk",
+     "t0": 0,
+     "t1": 1.6,
+     "from": [
+      -6,
+      0
+     ],
+     "to": [
+      0,
+      0
+     ]
+    },
+    {
+     "type": "talk",
+     "t0": 1.7,
+     "t1": 4.2,
+     "expr": "happy"
+    }
+   ]
+  }
+ ],
+ "shots": [
+  {
+   "t0": 0,
+   "t1": 2.4,
+   "size": "ms",
+   "motion": "slow_push_in",
+   "target": "hero"
+  },
+  {
+   "t0": 2.4,
+   "t1": 3.7,
+   "size": "mcu",
+   "motion": "slow_push_in",
+   "target": "hero"
+  },
+  {
+   "t0": 3.7,
+   "t1": 5,
+   "size": "ws",
+   "motion": "drift_or_parallax",
+   "target": "hero"
+  }
+ ]
+}
