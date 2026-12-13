@@ -12,6 +12,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Allow the browser to start on this runner
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          which google-chrome || true
+          echo "PUPPETEER_EXECUTABLE_PATH=$(which google-chrome || true)" >> "$GITHUB_ENV"
+
       - name: Get the suite (public, MIT)
         run: |
           git clone --depth 1 https://github.com/hackerlolord/roblox-shorts-skill-suite suite
