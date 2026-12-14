@@ -10,6 +10,9 @@ on:
       voice:
         description: "Voice (edge-tts name)"
         default: "en-US-GuyNeural"
+      rate:
+        description: "Voice speed (+0% normal, +35% fast, +50% very fast)"
+        default: "+35%"
 
 env:
   SUITE_REPO: https://github.com/hackerlolord/roblox-shorts-skill-suite
@@ -46,10 +49,13 @@ jobs:
       - name: Voice
         env:
           VOICE: ${{ github.event.inputs.voice }}
+          RATE: ${{ github.event.inputs.rate }}
         run: |
-          python3 suite_studio/voice_fit.py suite/skill/template "${VOICE:-en-US-GuyNeural}"
+          python3 suite_studio/voice_fit.py suite/skill/template "${VOICE:-en-US-GuyNeural}" "${RATE:-+35%}"
           cd suite/skill/template
           node voice.mjs import-audio narration.wav
+          cd ../../..
+          python3 suite_studio/apply_words.py suite/skill/template
       - name: Final line check
         id: check
         working-directory: suite/skill/template

@@ -18,6 +18,17 @@ def read(p):
     return Path(p).read_text(encoding="utf-8", errors="replace")
 
 
+def samples(n=6) -> str:
+    """Real scripts from the user's own reels (vault transcripts): style reference only."""
+    import random
+    p = Path(__file__).parent / "script_samples.json"
+    if not p.exists():
+        return "(none)"
+    items = [s for s in json.loads(p.read_text(encoding="utf-8")) if 28 <= (s.get("duration") or 0) <= 75 and len(s.get("text", "")) > 300]
+    random.shuffle(items)
+    return "\n\n".join(f"--- real reel {i+1} ({s['duration']:.0f} s, {s['wps']} words/s) ---\n{s['text']}" for i, s in enumerate(items[:n]))
+
+
 def build_prompt() -> str:
     return f"""You write a new vertical Roblox-style short for the "Roblox Shorts" engine (three.js, deterministic scenes).
 Everything you need is below: the engine docs, the script guide, the look rules and one complete WORKING example.
@@ -26,14 +37,16 @@ IDEA FROM THE USER: {IDEA}
 
 HARD RULES
 1. Write a NEW story for the idea. Never reuse the example's story, cast, outfits or places.
-2. Script: 12-16 short lines, about 35-50 seconds spoken. Line 1 is a hook. Punchy, spoken, no stage directions.
+2. Script: 18-26 short lines, 40-55 seconds spoken, about 190-260 words. The narration is FAST (about 4.7 words per second), so keep
+   sentences short and punchy. Line 1 is a hook that states the whole strange premise. Write like the REAL REELS below (same hook style,
+   rhythm, humour, escalation and twist ending): borrow their style and structure, never their exact story, names or lines.
 3. Output EXACTLY these three blocks, markers on their own line, nothing outside them:
 ===STORY_JSON===
 (the full story.json)
 ===SCENE_JS===
 (the full scene file, saved as scenes/story.js)
 ===END===
-4. Every beat in story.json must have "scene": "story". Give each beat a "seconds" estimate (words / 2.6 + 0.4).
+4. Every beat in story.json must have "scene": "story". Give each beat a "seconds" estimate (words / 4.7 + 0.25).
 5. Keep in story.json: "format": "vertical", "fps": 30, "captions": false, "music": "audio/bg.mp3", "musicVolume": 0.12, "sound": {{"bed": "none", "music": -14}}.
    Add "caption": {{"words": 2, "keyColors": ["#3fd04b"]}} (white words, one green key word) and a "keys" list of the important words.
    Include a "places" plan like the example (name, lines, build, why for hand-built).
@@ -45,6 +58,9 @@ HARD RULES
 9. Cut inside lines (2-3 sub-shots with d.cut) and change place often, like real Roblox reels: several places, close-ups of
    the key object, short shots. Show every action the line names.
 10. The file must be valid JavaScript (ES module), with `export default {{ async create(...) {{...}}, update(env) {{...}}, overlay(env) {{...}} }}`.
+
+===== REAL REELS BY THIS CHANNEL (style reference) =====
+{samples()}
 
 ===== api.md =====
 {read(SKILL / 'api.md')}
@@ -83,14 +99,14 @@ def fix_story(s: dict) -> dict:
     s.setdefault("caption", {"words": 2, "keyColors": ["#3fd04b"]})
     s["voice"] = {"provider": "imported", "id": "edge-tts"}
     beats = s.get("beats") or []
-    if not 6 <= len(beats) <= 30:
-        raise ValueError(f"story has {len(beats)} beats, need 6-30")
+    if not 8 <= len(beats) <= 40:
+        raise ValueError(f"story has {len(beats)} beats, need 8-40")
     for b in beats:
         b["scene"] = "story"
         b.setdefault("style", "town")
         words = max(1, len(str(b["line"]).split()))
         if not b.get("seconds") or float(b["seconds"]) <= 0:
-            b["seconds"] = round(words / 2.6 + 0.4, 2)
+            b["seconds"] = round(words / 4.7 + 0.25, 2)
     return s
 
 
