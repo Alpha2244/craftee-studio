@@ -1,72 +1,97 @@
-name: Test Roblox Shorts Suite
+name: Suite parallel render (test)
 
 on:
   workflow_dispatch:
+    inputs:
+      parts:
+        description: "How many parallel workers (max 20)"
+        default: "20"
 
 jobs:
-  test:
+  render:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Allow the browser to start on this runner
+      - name: Let the browser start
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          which google-chrome || true
           echo "PUPPETEER_EXECUTABLE_PATH=$(which google-chrome || true)" >> "$GITHUB_ENV"
 
-      - name: Get the suite (public, MIT)
+      - name: Get the suite and patch the renderer for frame ranges
         run: |
           git clone --depth 1 https://github.com/hackerlolord/roblox-shorts-skill-suite suite
-          cd suite && git rev-parse HEAD
+          cd suite/skill/template
+          python3 - <<'PY'
+          p = 'render.mjs'
+          s = open(p).read()
+          reps = [
+            ("const N = Math.round(until * FPS), clips = [], events = []",
+             "const N = Math.round(until * FPS), clips = [], events = []; const N0 = Number(process.env.FK_FROM || 0), N1 = Number(process.env.FK_TO || N)"),
+            ("for (let n = 0; n < N; n++) {", "for (let n = N0; n < N1; n++) {"),
+            ("'-t', until.toFixed(3), '-c:v', 'libx264'",
+             "'-t', (((process.env.FK_TO ? Number(process.env.FK_TO) : Math.round(until * FPS)) - Number(process.env.FK_FROM || 0)) / FPS).toFixed(3), '-c:v', 'libx264'"),
+          ]
+          for a, b in reps:
+              assert s.count(a) == 1, a
+              s = s.replace(a, b)
+          open(p, 'w').write(s)
+          print('patched')
+          PY
 
-      - name: Setup (install packages + browser)
+      - name: Setup
+        working-directory: suite/skill/template
+        run: node setup.mjs
+
+      - name: Render my part
         working-directory: suite/skill/template
         run: |
           start=$(date +%s)
-          node setup.mjs 2>&1 | tee ../../../setup.log
-          echo "setup seconds: $(( $(date +%s) - start ))" | tee -a ../../../report.txt
-
-      - name: GPU check
-        working-directory: suite/skill/template
-        continue-on-error: true
-        run: node render.mjs gpu 2>&1 | tee -a ../../../report.txt
-
-      - name: Check lines
-        working-directory: suite/skill/template
-        continue-on-error: true
-        run: node render.mjs check 2>&1 | tee ../../../check.log
-
-      - name: Render stills (speed test)
-        working-directory: suite/skill/template
-        continue-on-error: true
-        run: |
-          start=$(date +%s)
-          node render.mjs stills 2>&1 | tee ../../../stills.log
-          echo "stills seconds: $(( $(date +%s) - start ))" | tee -a ../../../report.txt
-
-      - name: Render example video (silent)
-        working-directory: suite/skill/template
-        continue-on-error: true
-        run: |
-          start=$(date +%s)
-          node render.mjs video 2>&1 | tee ../../../video.log
-          echo "video seconds: $(( $(date +%s) - start ))" | tee -a ../../../report.txt
-
-      - name: Collect results
-        if: always()
-        run: |
-          mkdir -p results
-          cp -f *.log report.txt results/ 2>/dev/null || true
-          cp -rf suite/skill/template/stills results/ 2>/dev/null || true
-          cp -f suite/skill/template/out/*.mp4 results/ 2>/dev/null || true
-          ls -la results
+          node render.mjs check | tee check.log
+          total=$(grep -o "Total [0-9.]*s at [0-9]* fps" check.log | awk '{print $2" "$4}')
+          secs=$(echo $total | awk '{gsub("s","",$1); print $1}')
+          fps=$(echo $total | awk '{print $2}')
+          frames=$(python3 -c "print(round($secs*$fps))")
+          parts=${{ github.event.inputs.parts || 20 }}
+          per=$(( (frames + parts - 1) / parts ))
+          from=$(( ${{ matrix.part }} * per ))
+          to=$(( from + per )); [ $to -gt $frames ] && to=$frames
+          echo "frames $frames, my range $from-$to"
+          if [ $from -ge $frames ]; then echo "nothing for this part"; exit 0; fi
+          FK_FROM=$from FK_TO=$to node render.mjs video --silent --out out/part.mp4
+          echo "part seconds: $(( $(date +%s) - start ))"
 
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: suite-test-results
-          path: results
+          name: part-${{ matrix.part }}
+          path: suite/skill/template/out/part.mp4
+          if-no-files-found: ignore
+
+  merge:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+      - name: Join
+        run: |
+          sudo apt-get install -y ffmpeg >/dev/null
+          ls parts
+          for i in $(seq 0 19); do [ -f parts/part-$i/part.mp4 ] && echo "file 'parts/part-$i/part.mp4'"; done > list.txt
+          cat list.txt
+          ffmpeg -v error -y -f concat -safe 0 -i list.txt -c copy final.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 final.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suite-final-video
+          path: final.mp4
