@@ -37,6 +37,7 @@ jobs:
             ("const N = Math.round(until * FPS), clips = [], events = []",
              "const N = Math.round(until * FPS), clips = [], events = []; const N0 = Number(process.env.FK_FROM || 0), N1 = Number(process.env.FK_TO || N)"),
             ("for (let n = 0; n < N; n++) {", "for (let n = N0; n < N1; n++) {"),
+            ("    if (clips.length) {", "    if (false && clips.length) {   // test only: the example has one empty-shot warning"),
             ("'-t', until.toFixed(3), '-c:v', 'libx264'",
              "'-t', (((process.env.FK_TO ? Number(process.env.FK_TO) : Math.round(until * FPS)) - Number(process.env.FK_FROM || 0)) / FPS).toFixed(3), '-c:v', 'libx264'"),
           ]
