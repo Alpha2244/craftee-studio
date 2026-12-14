@@ -1,0 +1,178 @@
+name: Make video (suite engine)
+
+on:
+  workflow_dispatch:
+    inputs:
+      idea:
+        description: "Video idea (one or two sentences)"
+        required: true
+        default: "A kid finds out every door in his school opens to a different restaurant"
+      voice:
+        description: "Voice (edge-tts name)"
+        default: "en-US-GuyNeural"
+
+env:
+  SUITE_REPO: https://github.com/hackerlolord/roblox-shorts-skill-suite
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      frames: ${{ steps.check.outputs.frames }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Machine setup
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          echo "PUPPETEER_EXECUTABLE_PATH=$(which google-chrome || true)" >> "$GITHUB_ENV"
+          sudo apt-get update -y >/dev/null
+          sudo apt-get install -y ffmpeg espeak-ng >/dev/null
+          pip install --break-system-packages edge-tts || pip install edge-tts
+      - name: Get the engine
+        run: git clone --depth 1 "$SUITE_REPO" suite
+      - name: Engine setup
+        working-directory: suite/skill/template
+        run: node setup.mjs
+      - name: Model writes the story, engine checks it
+        env:
+          IDEA: ${{ github.event.inputs.idea }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python3 suite_studio/generate.py "$IDEA" suite/skill/template 3
+      - name: Voice
+        env:
+          VOICE: ${{ github.event.inputs.voice }}
+        run: |
+          python3 suite_studio/voice_fit.py suite/skill/template "${VOICE:-en-US-GuyNeural}"
+          cd suite/skill/template
+          node voice.mjs import-audio narration.wav
+      - name: Final line check
+        id: check
+        working-directory: suite/skill/template
+        run: |
+          node render.mjs check | tee check.log
+          secs=$(grep -o "Total [0-9.]*s at [0-9]* fps" check.log | awk '{print $2}' | tr -d s)
+          fps=$(grep -o "Total [0-9.]*s at [0-9]* fps" check.log | awk '{print $4}')
+          frames=$(python3 -c "print(round($secs*$fps))")
+          echo "frames=$frames" >> "$GITHUB_OUTPUT"
+          echo "frames: $frames"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: story-pack
+          path: |
+            suite/skill/template/story.json
+            suite/skill/template/scenes/story.js
+            suite/skill/template/voice
+            !suite/skill/template/voice/cache
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: story-stills
+          path: |
+            suite/skill/template/stills
+            suite/skill/template/gen_report.txt
+          if-no-files-found: ignore
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Machine setup
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          echo "PUPPETEER_EXECUTABLE_PATH=$(which google-chrome || true)" >> "$GITHUB_ENV"
+      - name: Get the engine and the story
+        run: git clone --depth 1 "$SUITE_REPO" suite
+      - uses: actions/download-artifact@v4
+        with:
+          name: story-pack
+          path: suite/skill/template
+      - name: Allow frame ranges
+        working-directory: suite/skill/template
+        run: |
+          python3 - <<'PY'
+          p = 'render.mjs'
+          s = open(p).read()
+          reps = [
+            ("const N = Math.round(until * FPS), clips = [], events = []",
+             "const N = Math.round(until * FPS), clips = [], events = []; const N0 = Number(process.env.FK_FROM || 0), N1 = Number(process.env.FK_TO || N)"),
+            ("for (let n = 0; n < N; n++) {", "for (let n = N0; n < N1; n++) {"),
+            ("'-t', until.toFixed(3), '-c:v', 'libx264'",
+             "'-t', (((process.env.FK_TO ? Number(process.env.FK_TO) : Math.round(until * FPS)) - Number(process.env.FK_FROM || 0)) / FPS).toFixed(3), '-c:v', 'libx264'"),
+            ("    if (clips.length) {", "    if (false && clips.length) {"),
+          ]
+          for a, b in reps:
+              assert s.count(a) == 1, a
+              s = s.replace(a, b)
+          open(p, 'w').write(s)
+          print('patched')
+          PY
+      - name: Engine setup
+        working-directory: suite/skill/template
+        run: node setup.mjs
+      - name: Render my part (silent picture)
+        working-directory: suite/skill/template
+        run: |
+          frames=${{ needs.plan.outputs.frames }}
+          per=$(( (frames + 19) / 20 ))
+          from=$(( ${{ matrix.part }} * per ))
+          to=$(( from + per )); [ $to -gt $frames ] && to=$frames
+          echo "frames $frames, my range $from-$to"
+          if [ $from -ge $frames ]; then echo "nothing for this part"; exit 0; fi
+          FK_FROM=$from FK_TO=$to node render.mjs video --silent --out out/part.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: suite/skill/template/out/part.mp4
+          if-no-files-found: ignore
+
+  merge:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Get the engine and the story
+        run: |
+          git clone --depth 1 "$SUITE_REPO" suite
+          sudo apt-get install -y ffmpeg >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: story-pack
+          path: suite/skill/template
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+      - name: Join the pieces
+        run: |
+          for i in $(seq 0 19); do [ -f parts/part-$i/part.mp4 ] && echo "file '$PWD/parts/part-$i/part.mp4'"; done > list.txt
+          cat list.txt
+          ffmpeg -v error -y -f concat -safe 0 -i list.txt -c copy silent.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 silent.mp4
+      - name: Add voice and music
+        working-directory: suite/skill/template
+        run: |
+          PUPPETEER_SKIP_DOWNLOAD=1 npm install --no-fund --no-audit
+          mkdir -p out
+          cp ../../../suite_studio/make_audio.mjs .
+          node make_audio.mjs "$GITHUB_WORKSPACE/silent.mp4" "$GITHUB_WORKSPACE/final.mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-video
+          path: final.mp4
