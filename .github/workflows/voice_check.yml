@@ -1,0 +1,29 @@
+name: Voice check (Fish Audio)
+
+on:
+  workflow_dispatch:
+    inputs:
+      voice_id:
+        description: "Fish voice id (or the whole voice link)"
+        required: true
+      speed:
+        description: "Speed (1.0 normal, 1.3 fast)"
+        default: "1.3"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make a sample
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          VOICE_ID: ${{ github.event.inputs.voice_id }}
+          SPEED: ${{ github.event.inputs.speed }}
+        run: python3 suite_studio/voice_check.py "$VOICE_ID" "${SPEED:-1.3}" sample
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-check
+          path: sample
+          if-no-files-found: ignore
