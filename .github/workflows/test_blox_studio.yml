@@ -25,14 +25,29 @@ jobs:
         run: |
           sudo apt-get update -y >/dev/null
           sudo apt-get install -y ffmpeg espeak-ng xvfb libgl1 libegl1 libgl1-mesa-dri libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libxkbcommon0 libxkbcommon-x11-0 >/dev/null
+      - name: Blender cache
+        id: bcache
+        uses: actions/cache@v4
+        with:
+          path: ~/blender
+          key: blender-linux-x64-v1
       - name: Get Blender
+        if: steps.bcache.outputs.cache-hit != 'true'
         run: |
-          for v in 5.2 5.1 5.0; do
-            f=$(curl -s https://download.blender.org/release/Blender$v/ | grep -o 'blender-[0-9.]*-linux-x64\.tar\.xz' | sort -V | uniq | tail -1)
-            [ -n "$f" ] && { echo "using $v: $f"; curl -sL -o b.tar.xz "https://download.blender.org/release/Blender$v/$f"; break; }
+          ok=0
+          for try in 1 2 3 4 5; do
+            for v in 5.2 5.1 5.0; do
+              f=$(curl -s --retry 3 https://download.blender.org/release/Blender$v/ | grep -o 'blender-[0-9.]*-linux-x64\.tar\.xz' | sort -V | uniq | tail -1)
+              [ -z "$f" ] && continue
+              echo "using $v: $f"
+              curl -sL --retry 5 -o b.tar.xz "https://download.blender.org/release/Blender$v/$f" && [ -s b.tar.xz ] && { ok=1; break 2; }
+            done
+            sleep 20
           done
+          [ $ok = 1 ] || { echo "could not download Blender"; exit 1; }
           mkdir -p "$HOME/blender" && tar -xf b.tar.xz -C "$HOME/blender" --strip-components=1
-          "$HOME/blender/blender" --version | head -2
+      - name: Blender version
+        run: $HOME/blender/blender --version | head -2
       - name: Get the kit
         run: |
           git clone --depth 1 "$REPO_URL" bv
@@ -82,42 +97,55 @@ jobs:
       matrix:
         part: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
     steps:
-      - name: Machine packages
-        run: |
-          sudo apt-get update -y >/dev/null
-          sudo apt-get install -y xvfb libgl1 libegl1 libgl1-mesa-dri libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libxkbcommon0 libxkbcommon-x11-0 >/dev/null
-      - name: Get Blender
-        run: |
-          for v in 5.2 5.1 5.0; do
-            f=$(curl -s https://download.blender.org/release/Blender$v/ | grep -o 'blender-[0-9.]*-linux-x64\.tar\.xz' | sort -V | uniq | tail -1)
-            [ -n "$f" ] && { curl -sL -o b.tar.xz "https://download.blender.org/release/Blender$v/$f"; break; }
-          done
-          mkdir -p "$HOME/blender" && tar -xf b.tar.xz -C "$HOME/blender" --strip-components=1
-      - name: Get the kit and the scene (same folder layout as the prep job)
-        run: git clone --depth 1 "$REPO_URL" bv
-      - uses: actions/download-artifact@v4
-        with:
-          name: project
-          path: bv/${{ env.PROJ }}
-      - name: Render my frames
-        working-directory: bv
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
+      - name: Is there work for this part?
+        id: r
         run: |
           frames=${{ needs.prep.outputs.frames }}
           parts=${{ github.event.inputs.parts || 10 }}
           per=$(( (frames + parts - 1) / parts ))
           from=$(( ${{ matrix.part }} * per ))
           to=$(( from + per - 1 )); [ $to -ge $frames ] && to=$(( frames - 1 ))
-          if [ $from -ge $frames ]; then echo "nothing for this part"; exit 0; fi
-          echo "frames $from-$to of $frames"
+          if [ $from -ge $frames ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"; echo "nothing for this part"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"; echo "from=$from" >> "$GITHUB_OUTPUT"; echo "to=$to" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Machine packages
+        if: steps.r.outputs.skip == 'false'
+        run: |
+          sudo apt-get update -y >/dev/null
+          sudo apt-get install -y xvfb libgl1 libegl1 libgl1-mesa-dri libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libxkbcommon0 libxkbcommon-x11-0 >/dev/null
+      - name: Blender from cache
+        if: steps.r.outputs.skip == 'false'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/blender
+          key: blender-linux-x64-v1
+          fail-on-cache-miss: true
+      - name: Get the kit (same folder layout as the prep job)
+        if: steps.r.outputs.skip == 'false'
+        run: git clone --depth 1 "$REPO_URL" bv
+      - uses: actions/download-artifact@v4
+        if: steps.r.outputs.skip == 'false'
+        with:
+          name: project
+          path: bv/${{ env.PROJ }}
+      - name: Render my frames
+        if: steps.r.outputs.skip == 'false'
+        working-directory: bv
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          from=${{ steps.r.outputs.from }}; to=${{ steps.r.outputs.to }}
+          echo "frames $from-$to"
           mkdir -p $PROJ/frames
           start=$(date +%s)
-          xvfb-run -a -s "-screen 0 1280x1024x24" "$HOME/blender/blender" -b $PROJ/scene.blend -s $from -e $to -a 2>&1 | tail -15
+          xvfb-run -a -s "-screen 0 1280x1024x24" $HOME/blender/blender -b $PROJ/scene.blend -s $from -e $to -a 2>&1 | tail -15
           n=$(( to - from + 1 ))
           echo "seconds per frame: $(python3 -c "print(round(($(date +%s)-$start)/$n,1))")"
           ls $PROJ/frames | wc -l
       - uses: actions/upload-artifact@v4
+        if: steps.r.outputs.skip == 'false'
         with:
           name: frames-${{ matrix.part }}
           path: bv/${{ env.PROJ }}/frames
