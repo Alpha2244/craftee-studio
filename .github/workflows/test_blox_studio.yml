@@ -1,0 +1,159 @@
+name: Test Beta Version Blox Studio
+
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "Parallel render workers (max 20)"
+        default: "10"
+
+env:
+  REPO_URL: https://github.com/BetaVersionHQ/beta-version-blox-studio
+  PROJ: kit/projects/test10
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      frames: ${{ steps.n.outputs.frames }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Machine packages
+        run: |
+          sudo apt-get update -y >/dev/null
+          sudo apt-get install -y ffmpeg espeak-ng xvfb libgl1 libegl1 libgl1-mesa-dri libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libxkbcommon0 libxkbcommon-x11-0 >/dev/null
+      - name: Get Blender
+        run: |
+          for v in 5.2 5.1 5.0; do
+            f=$(curl -s https://download.blender.org/release/Blender$v/ | grep -o 'blender-[0-9.]*-linux-x64\.tar\.xz' | sort -V | uniq | tail -1)
+            [ -n "$f" ] && { echo "using $v: $f"; curl -sL -o b.tar.xz "https://download.blender.org/release/Blender$v/$f"; break; }
+          done
+          mkdir -p "$HOME/blender" && tar -xf b.tar.xz -C "$HOME/blender" --strip-components=1
+          "$HOME/blender/blender" --version | head -2
+      - name: Get the kit
+        run: |
+          git clone --depth 1 "$REPO_URL" bv
+          cd bv && git rev-parse HEAD
+      - name: Python packages (voice included)
+        working-directory: bv
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r kit/requirements.txt -r kit/requirements-voice.txt
+      - name: Shots, voice, scene, stills
+        working-directory: bv
+        env:
+          BLENDER: /home/runner/blender/blender
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          start=$(date +%s)
+          xvfb-run -a -s "-screen 0 1280x1024x24" python kit/run.py $PROJ shots voice compile stills 2>&1 | tee ../prep.log
+          echo "prep seconds: $(( $(date +%s) - start ))" | tee -a ../prep.log
+      - name: Frame count
+        id: n
+        working-directory: bv
+        run: |
+          frames=$(python -c "import json,math;print(math.ceil(json.load(open('$PROJ/timed.json'))['dur']*30))")
+          echo "frames=$frames" >> "$GITHUB_OUTPUT"; echo "frames: $frames"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prep-report
+          path: |
+            prep.log
+            bv/${{ env.PROJ }}/stills_sheet.jpg
+            bv/${{ env.PROJ }}/*.log
+            bv/${{ env.PROJ }}/clash.txt
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: project
+          path: bv/${{ env.PROJ }}
+
+  render:
+    needs: prep
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - name: Machine packages
+        run: |
+          sudo apt-get update -y >/dev/null
+          sudo apt-get install -y xvfb libgl1 libegl1 libgl1-mesa-dri libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libxkbcommon0 libxkbcommon-x11-0 >/dev/null
+      - name: Get Blender
+        run: |
+          for v in 5.2 5.1 5.0; do
+            f=$(curl -s https://download.blender.org/release/Blender$v/ | grep -o 'blender-[0-9.]*-linux-x64\.tar\.xz' | sort -V | uniq | tail -1)
+            [ -n "$f" ] && { curl -sL -o b.tar.xz "https://download.blender.org/release/Blender$v/$f"; break; }
+          done
+          mkdir -p "$HOME/blender" && tar -xf b.tar.xz -C "$HOME/blender" --strip-components=1
+      - name: Get the kit and the scene (same folder layout as the prep job)
+        run: git clone --depth 1 "$REPO_URL" bv
+      - uses: actions/download-artifact@v4
+        with:
+          name: project
+          path: bv/${{ env.PROJ }}
+      - name: Render my frames
+        working-directory: bv
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          frames=${{ needs.prep.outputs.frames }}
+          parts=${{ github.event.inputs.parts || 10 }}
+          per=$(( (frames + parts - 1) / parts ))
+          from=$(( ${{ matrix.part }} * per ))
+          to=$(( from + per - 1 )); [ $to -ge $frames ] && to=$(( frames - 1 ))
+          if [ $from -ge $frames ]; then echo "nothing for this part"; exit 0; fi
+          echo "frames $from-$to of $frames"
+          mkdir -p $PROJ/frames
+          start=$(date +%s)
+          xvfb-run -a -s "-screen 0 1280x1024x24" "$HOME/blender/blender" -b $PROJ/scene.blend -s $from -e $to -a 2>&1 | tail -15
+          n=$(( to - from + 1 ))
+          echo "seconds per frame: $(python3 -c "print(round(($(date +%s)-$start)/$n,1))")"
+          ls $PROJ/frames | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.part }}
+          path: bv/${{ env.PROJ }}/frames
+          if-no-files-found: ignore
+
+  post:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Packages
+        run: |
+          sudo apt-get update -y >/dev/null
+          sudo apt-get install -y ffmpeg >/dev/null
+      - name: Get the kit
+        run: |
+          git clone --depth 1 "$REPO_URL" bv
+          pip install -r bv/kit/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: project
+          path: bv/${{ env.PROJ }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: bv/${{ env.PROJ }}/frames
+          merge-multiple: true
+      - name: Captions, music, sound effects, mp4
+        working-directory: bv
+        run: |
+          ls $PROJ/frames | wc -l
+          python kit/blox/post.py $PROJ
+          ls -la $PROJ/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blox-test-video
+          path: bv/${{ env.PROJ }}/out/*.mp4
