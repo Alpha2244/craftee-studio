@@ -20,8 +20,8 @@ async def make(v, rate, path):
     await edge_tts.Communicate(TEXT, v, rate=rate).save(str(path))
 
 
-def analyse(mp3):
-    wav = mp3.with_suffix(".wav")
+def analyse(mp3, is_wav=False):
+    wav = mp3.with_suffix(".tmp16.wav") if is_wav else mp3.with_suffix(".wav")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(mp3), "-ac", "1", "-ar", "16000", str(wav)], check=True)
     w = wave.open(str(wav)); x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(float) / 32768; sr = w.getframerate()
     n = int(0.03 * sr); e = np.array([np.sqrt(np.mean(x[i:i + n] ** 2)) for i in range(0, len(x) - n, n)])
@@ -35,7 +35,38 @@ def analyse(mp3):
     return float(np.median(f0)) if f0 else 0.0, len(x) / sr
 
 
+def kokoro_samples():
+    """Kokoro (free, local, no key): every English voice at 1.0x and 1.3x."""
+    try:
+        import soundfile as sf
+        from kokoro import KPipeline
+    except Exception as ex:  # noqa: BLE001
+        print("kokoro not available:", str(ex)[:100]); return
+    pipes = {}
+    names = ["am_adam", "am_michael", "am_onyx", "am_fenrir", "am_eric", "am_echo", "am_liam", "am_puck", "am_santa",
+             "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova", "af_aoede", "af_kore", "af_jessica", "af_river",
+             "bm_george", "bm_daniel", "bm_lewis", "bm_fable", "bf_emma", "bf_isabella", "bf_alice", "bf_lily"]
+    for v in names:
+        lang = v[0]
+        pipes.setdefault(lang, KPipeline(lang_code=lang))
+        for sp in (1.0, 1.3):
+            p = OUT / f"kokoro_{v}_{str(sp).replace('.', '')}x.wav"
+            try:
+                import numpy as _np
+                chunks = [a for _, _, a in pipes[lang](TEXT, voice=v, speed=sp) if a is not None]
+                audio = _np.concatenate([_np.asarray(c, dtype="float32") for c in chunks])
+                sf.write(str(p), audio, 24000)
+                f0, d = analyse(p.with_suffix(".mp3") if False else p, is_wav=True)
+                wps = len(TEXT.split()) / d
+                rows.append({"voice": "kokoro:" + v, "rate": f"{sp}x", "f0_hz": round(f0), "words_per_s": round(wps, 2), "file": p.name,
+                             "distance": round(abs(f0 - 178) / 178 + abs(wps - 5.0) / 5.0, 3)})
+                print(rows[-1], flush=True)
+            except Exception as ex:  # noqa: BLE001
+                print("failed kokoro", v, sp, str(ex)[:80], flush=True)
+
+
 rows = []
+kokoro_samples()
 for v in VOICES:
     for r in RATES:
         p = OUT / f"{v.replace('en-', '').replace('Neural', '')}_{r.replace('+', 'plus').replace('%', '')}.mp3"
