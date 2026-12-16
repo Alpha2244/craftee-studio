@@ -23,65 +23,109 @@ def _gemini_keys():
     return keys
 
 
-def ask_text(messages, temperature=0.7, max_tokens=60000, search=False):
-    """messages = [("user", text), ("model", text), ...]. Returns (text, provider_name).
-    Order: every Gemini key x model (twice, with a wait between rounds for per-minute limits), then OpenRouter, then Mistral."""
-    errs = []
-    models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite").split(",") if m.strip()]
+def _openai_style(url, key, model, messages, temperature, label):
+    msgs = [{"role": "user" if r == "user" else "assistant", "content": t} for r, t in messages]
+    d = _post(url, {"model": model, "temperature": temperature, "max_tokens": 30000, "messages": msgs}, {"Authorization": "Bearer " + key})
+    text = d["choices"][0]["message"]["content"] or ""
+    if len(text.strip()) > 60:
+        return text, label
+    raise RuntimeError("empty answer")
+
+
+def _try_gemini(messages, temperature, max_tokens, search, errs):
+    import re
+    models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite,gemini-2.0-flash,gemini-flash-latest,gemini-flash-lite-latest").split(",") if m.strip()]
     keys = _gemini_keys()
-    if keys:
-        contents = [{"role": "user" if r == "user" else "model", "parts": [{"text": t}]} for r, t in messages]
-        for rnd in range(2):
-            for ki, key in enumerate(keys):
-                for m in models:
+    if not keys:
+        return None
+    contents = [{"role": "user" if r == "user" else "model", "parts": [{"text": t}]} for r, t in messages]
+    for rnd in range(4):
+        for ki, key in enumerate(keys):
+            for m in models:
+                try:
+                    payload = {"contents": contents, "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}}
+                    if search:
+                        payload["tools"] = [{"google_search": {}}]
+                    d = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}", payload)
+                    text = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
+                    if len(text.strip()) > 60:
+                        return text, f"gemini#{ki + 1}:{m}"
+                    errs.append(f"gemini#{ki + 1}:{m}: empty answer")
+                except urllib.error.HTTPError as e:
+                    body = ""
                     try:
-                        payload = {"contents": contents, "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}}
-                        if search:
-                            payload["tools"] = [{"google_search": {}}]
-                        d = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}", payload)
-                        text = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
-                        if len(text.strip()) > 60:
-                            return text, f"gemini#{ki + 1}:{m}"
-                        errs.append(f"gemini#{ki + 1}:{m}: empty answer")
-                    except urllib.error.HTTPError as e:
-                        body = ""
-                        try:
-                            body = e.read().decode(errors="replace")
-                        except Exception:  # noqa: BLE001
-                            pass
-                        short = "quota/day" if "PerDay" in body else ("quota/minute" if "PerMinute" in body else "")
-                        errs.append(f"gemini#{ki + 1}:{m}: HTTP {e.code} {short}")
-                    except Exception as e:  # noqa: BLE001
-                        errs.append(f"gemini#{ki + 1}:{m}: {str(e)[:80]}")
-            if rnd == 0 and any("HTTP 429" in x for x in errs) and not all("quota/day" in x for x in errs if "HTTP 429" in x):
-                print("all Gemini keys are rate-limited; waiting 65 s and trying once more", flush=True)
-                time.sleep(65)
-            else:
+                        body = e.read().decode(errors="replace")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    metric = re.search(r'"quotaMetric":\s*"([^"]+)"', body)
+                    val = re.search(r'"quotaValue":\s*"([^"]+)"', body)
+                    detail = (metric.group(1).split("/")[-1] if metric else ("PerDay" if "PerDay" in body else "PerMinute" if "PerMinute" in body else ""))
+                    errs.append(f"gemini#{ki + 1}:{m}: HTTP {e.code} {detail} {('limit ' + val.group(1)) if val else ''}".strip())
+                except Exception as e:  # noqa: BLE001
+                    errs.append(f"gemini#{ki + 1}:{m}: {str(e)[:80]}")
+        if rnd < 3 and any("HTTP 429" in x or "HTTP 503" in x or "HTTP 500" in x for x in errs[-60:]) and not any("PerDay" in x for x in errs[-60:]):
+            wait = 65 + 30 * rnd
+            print(f"Gemini is busy/limited; cooling down {wait} s then trying again (round {rnd + 2}/4)", flush=True)
+            time.sleep(wait)
+        else:
+            break
+    return None
+
+
+def ask_text(messages, temperature=0.7, max_tokens=60000, search=False):
+    last = None
+    for rnd in range(2):
+        try:
+            return _ask_once(messages, temperature, max_tokens, search)
+        except RuntimeError as e:
+            last = e
+            if 'no API key' in str(e) or rnd == 1:
                 break
-    if os.environ.get("OPENROUTER_API_KEY"):
-        msgs = [{"role": "user" if r == "user" else "assistant", "content": t} for r, t in messages]
+            print('every provider failed; cooling down 70 s, then one more full pass', flush=True)
+            time.sleep(70)
+    raise last
+
+
+def _ask_once(messages, temperature=0.7, max_tokens=60000, search=False):
+    """messages = [("user", text), ("model", text), ...]. Returns (text, provider_name).
+    Order: Mistral first when a key exists (its free tier takes big prompts), then Gemini (all keys/models), then OpenRouter.
+    Set LLM_ORDER=gemini,mistral,openrouter to change it. Web-search calls always go to Gemini only."""
+    errs = []
+    order = [x.strip() for x in os.environ.get("LLM_ORDER", "mistral,gemini,openrouter").split(",")]
+    if search:
+        order = ["gemini"]
+    for prov in order:
         try:
-            d = _post("https://openrouter.ai/api/v1/chat/completions",
-                      {"model": os.environ.get("OPENROUTER_TEXT_MODEL", "openrouter/free"), "temperature": temperature, "max_tokens": 30000, "messages": msgs},
-                      {"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"]})
-            text = d["choices"][0]["message"]["content"] or ""
-            if len(text.strip()) > 60:
-                return text, "openrouter"
-            errs.append("openrouter: empty answer")
+            if prov == "mistral" and os.environ.get("MISTRAL_API_KEY"):
+                for mm in os.environ.get("MISTRAL_MODEL", "mistral-large-latest,mistral-medium-latest,mistral-small-latest,open-mistral-nemo").split(","):
+                    for attempt in range(3):
+                        try:
+                            return _openai_style("https://api.mistral.ai/v1/chat/completions", os.environ["MISTRAL_API_KEY"],
+                                                 mm.strip(), messages, temperature, "mistral:" + mm.strip())
+                        except urllib.error.HTTPError as e:
+                            errs.append(f"mistral:{mm.strip()}: HTTP {e.code}")
+                            if e.code in (429, 500, 502, 503):
+                                time.sleep(15 * (attempt + 1))
+                                continue
+                            break
+                        except Exception as e:  # noqa: BLE001
+                            errs.append(f"mistral:{mm.strip()}: {str(e)[:60]}")
+                            break
+            if prov == "gemini":
+                r = _try_gemini(messages, temperature, max_tokens, search, errs)
+                if r:
+                    return r
+            if prov == "openrouter" and os.environ.get("OPENROUTER_API_KEY"):
+                for om in os.environ.get("OPENROUTER_TEXT_MODEL", "openrouter/free,deepseek/deepseek-chat-v3.1:free,meta-llama/llama-3.3-70b-instruct:free,qwen/qwen3-235b-a22b:free").split(","):
+                    try:
+                        return _openai_style("https://openrouter.ai/api/v1/chat/completions", os.environ["OPENROUTER_API_KEY"],
+                                             om.strip(), messages, temperature, "openrouter:" + om.strip())
+                    except Exception as e:  # noqa: BLE001
+                        errs.append(f"openrouter:{om.strip()}: {str(e)[:60]}")
+        except urllib.error.HTTPError as e:
+            errs.append(f"{prov}: HTTP {e.code}")
         except Exception as e:  # noqa: BLE001
-            errs.append(f"openrouter: {str(e)[:80]}")
-    if os.environ.get("MISTRAL_API_KEY"):
-        msgs = [{"role": "user" if r == "user" else "assistant", "content": t} for r, t in messages]
-        try:
-            d = _post("https://api.mistral.ai/v1/chat/completions",
-                      {"model": os.environ.get("MISTRAL_MODEL", "mistral-large-latest"), "temperature": temperature, "max_tokens": 30000, "messages": msgs},
-                      {"Authorization": "Bearer " + os.environ["MISTRAL_API_KEY"]})
-            text = d["choices"][0]["message"]["content"] or ""
-            if len(text.strip()) > 60:
-                return text, "mistral"
-            errs.append("mistral: empty answer")
-        except Exception as e:  # noqa: BLE001
-            errs.append(f"mistral: {str(e)[:80]}")
-    if not keys and not os.environ.get("OPENROUTER_API_KEY") and not os.environ.get("MISTRAL_API_KEY"):
+            errs.append(f"{prov}: {str(e)[:80]}")
+    if not (_gemini_keys() or os.environ.get("MISTRAL_API_KEY") or os.environ.get("OPENROUTER_API_KEY")):
         errs.append("no API key is set")
     raise RuntimeError("all text models failed: " + " | ".join(errs[-10:]))

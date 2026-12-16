@@ -18,7 +18,7 @@ def read(p):
     return Path(p).read_text(encoding="utf-8", errors="replace")
 
 
-def samples(n=6) -> str:
+def samples(n=4) -> str:
     """Real scripts from the user's own reels (vault transcripts): style reference only."""
     import random
     p = Path(__file__).parent / "script_samples.json"
@@ -75,9 +75,6 @@ HARD RULES
 
 ===== EXAMPLE story.json =====
 {read(T / 'story.json')}
-
-===== EXAMPLE scenes/example-game.js =====
-{read(T / 'scenes' / 'example-game.js')}
 
 ===== EXAMPLE scenes/balloons.js =====
 {read(T / 'scenes' / 'balloons.js')}
