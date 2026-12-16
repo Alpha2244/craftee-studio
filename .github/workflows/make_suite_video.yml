@@ -41,7 +41,10 @@ jobs:
         env:
           TYPED: ${{ github.event.inputs.idea }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: |
           if [ -n "$TYPED" ]; then
             python3 -c "import json,os;json.dump({'idea':os.environ['TYPED'],'keywords':[]},open('idea.json','w'))"
@@ -82,7 +85,10 @@ jobs:
         env:
           IDEA: ${{ needs.idea.outputs.idea }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: python3 suite_studio/generate.py "$IDEA" suite/skill/template 3
       - name: Voice
         env:
@@ -239,7 +245,10 @@ jobs:
       - name: Write the caption and hashtags
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: python3 suite_studio/make_caption.py pack/story.json ideafile/idea.json caption.txt
       - uses: actions/upload-artifact@v4
         with:
