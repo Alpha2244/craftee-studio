@@ -89,7 +89,7 @@ jobs:
           GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
-        run: python3 suite_studio/generate.py "$IDEA" suite/skill/template 3
+        run: python3 suite_studio/generate.py "$IDEA" suite/skill/template 4
       - name: Voice
         env:
           VOICE: ${{ github.event.inputs.voice }}

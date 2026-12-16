@@ -135,3 +135,32 @@ def _ask_once(messages, temperature=0.7, max_tokens=60000, search=False):
     if not (_gemini_keys() or os.environ.get("MISTRAL_API_KEY") or os.environ.get("OPENROUTER_API_KEY")):
         errs.append("no API key is set")
     raise RuntimeError("all text models failed: " + " | ".join(errs[-10:]))
+
+
+def ask_vision(prompt, image_path, max_tokens=3000):
+    """One picture + a question. Gemini first, Mistral pixtral second. Returns text, or raises."""
+    import base64
+    b64 = base64.b64encode(open(image_path, "rb").read()).decode()
+    errs = _Errs()
+    for ki, key in enumerate(_gemini_keys()):
+        for m in os.environ.get("GEMINI_VISION_MODELS", "gemini-3.8-flash,gemini-2.5-flash,gemini-flash-latest").split(","):
+            try:
+                d = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m.strip()}:generateContent?key={key}",
+                          {"contents": [{"role": "user", "parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}]}],
+                           "generationConfig": {"temperature": 0.2, "maxOutputTokens": max_tokens}})
+                t = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
+                if t.strip():
+                    return t
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"vision gemini#{ki + 1}:{m.strip()}: {str(e)[:60]}")
+    if os.environ.get("MISTRAL_API_KEY"):
+        try:
+            d = _post("https://api.mistral.ai/v1/chat/completions",
+                      {"model": "pixtral-large-latest", "temperature": 0.2, "max_tokens": max_tokens,
+                       "messages": [{"role": "user", "content": [{"type": "text", "text": prompt},
+                                                                  {"type": "image_url", "image_url": "data:image/jpeg;base64," + b64}]}]},
+                      {"Authorization": "Bearer " + os.environ["MISTRAL_API_KEY"]})
+            return d["choices"][0]["message"]["content"]
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"vision mistral: {str(e)[:60]}")
+    raise RuntimeError("no vision model answered: " + " | ".join(errs[-4:]))
