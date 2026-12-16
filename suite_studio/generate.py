@@ -6,7 +6,7 @@ import json, os, re, subprocess, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from llm_text import ask_text, ask_vision  # noqa: E402
+from llm_text import ask_text  # noqa: E402
 
 IDEA = sys.argv[1]
 T = Path(sys.argv[2]).resolve()          # skill/template
@@ -18,7 +18,7 @@ def read(p):
     return Path(p).read_text(encoding="utf-8", errors="replace")
 
 
-def samples(n=4) -> str:
+def samples(n=6) -> str:
     """Real scripts from the user's own reels (vault transcripts): style reference only."""
     import random
     p = Path(__file__).parent / "script_samples.json"
@@ -55,9 +55,10 @@ HARD RULES
    Build places with world({{...}}), indoor({{...}}) rooms, or by hand with box()/sign()/mat() like the example.
 8. Every shot must have at least one character in it, aimed with d.shot(...) (or d.allowEmpty() for a thing-only shot).
    Keep people at least 4.4 studs apart, nobody inside a prop, wall or each other, nothing between camera and subject.
-9. Camera, shots, cuts, characters, outfits, places and animation: do it exactly the way the two WORKING examples and look.md do it. Copy their
-   helper calls, camera distances, lens values and framing patterns literally and change only the story content (who, where, what happens).
-   Do not invent your own camera rules or framings.
+9. FAST EDITING like the real reels (median shot only 1.3-1.5 seconds, nothing longer than 2.5 s): cut INSIDE every line with d.cut
+   into 2-4 sub-shots, change the PLACE at least every 2 lines (many different places, street, rooms, sky, rooftop, kitchen...),
+   and insert quick close-ups of the key object or reaction between people shots. Vary the angles (face, medium, wide, low, over the
+   shoulder, object close-up). Show every action the line names. Slow static scenes are a failure.
 10. The file must be valid JavaScript (ES module), with `export default {{ async create(...) {{...}}, update(env) {{...}}, overlay(env) {{...}} }}`.
 
 ===== REAL REELS BY THIS CHANNEL (style reference) =====
@@ -71,9 +72,6 @@ HARD RULES
 
 ===== script.md =====
 {read(SKILL / 'script.md')}
-
-===== examples.md =====
-{read(SKILL / 'examples.md') if (SKILL / 'examples.md').exists() else ''}
 
 ===== EXAMPLE story.json =====
 {read(T / 'story.json')}
@@ -136,29 +134,6 @@ def problems(out: str):
     return uniq[:30]
 
 
-def visual_review(story) -> list:
-    """The suite's own step 6: someone LOOKS at the stills sheet. A vision model does it; failure to review is never fatal."""
-    sheet = T / "stills" / "sheet.jpg"
-    if not sheet.exists() or os.environ.get("VISUAL_REVIEW", "1") == "0":
-        return []
-    lines = [b["line"] for b in story["beats"]]
-    q = ("This picture is a contact sheet: one still from each beat of a Roblox-style vertical short, in reading order (left to right, top to bottom), "
-         f"{len(lines)} beats. Beat lines:\n" + "\n".join(f"{i+1}. {l}" for i, l in enumerate(lines)) +
-         "\n\nList ONLY real framing defects, one per line, as `VISUAL beat N: problem`. Real defects: the character's face is not visible or is cut off; "
-         "only legs/torso/furniture/a wall fills the frame; the frame is mostly empty or dark; the camera is inside an object; the action named in the line "
-         "is not visible. Do not comment on art style. If everything is fine answer exactly: OK")
-    try:
-        ans = ask_vision(q, str(sheet))
-    except Exception as e:  # noqa: BLE001
-        print("visual review skipped:", str(e)[:200], flush=True)
-        return []
-    bad = [l.strip() for l in ans.splitlines() if l.strip().startswith("VISUAL")]
-    print(f"visual review: {len(bad)} defect line(s)", flush=True)
-    for l in bad[:12]:
-        print("   ", l, flush=True)
-    return bad[:12]
-
-
 def main():
     prompt = build_prompt()
     msgs = [("user", prompt)]
@@ -193,12 +168,7 @@ def main():
             print("PASSED the engine check", flush=True)
             if probs:
                 print("(remaining notes are frame-check warnings only)", flush=True)
-            vis = visual_review(story)
-            if len(vis) < 3 or attempt == TRIES:
-                break
-            probs = probs + vis
-            out = out + "\nThe stills sheet was looked at by a reviewer. Fix these shots with the example's camera/framing patterns (face visible, subject centred, nothing dark filling the frame)."
-            best = (story, js, [p for p in probs if not p.startswith('VISUAL')])
+            break
         if attempt == TRIES:
             print("still failing after the last try", flush=True)
             break
