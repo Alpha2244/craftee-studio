@@ -1,24 +1,62 @@
 name: Make video (suite engine)
 
 on:
+  schedule:
+    - cron: "0 12 * * *"      # every day 12:00 UTC (= 17:00 Pakistan time). Change the numbers to change the time.
   workflow_dispatch:
     inputs:
       idea:
-        description: "Video idea (one or two sentences)"
-        required: true
-        default: "A kid finds out every door in his school opens to a different restaurant"
+        description: "Video idea. LEAVE EMPTY to let the robot research one"
+        required: false
+        default: ""
+      publish:
+        description: "Post to Instagram when done?"
+        type: boolean
+        default: false
       voice:
-        description: "Voice (edge-tts name)"
+        description: "Backup voice (edge-tts name)"
         default: "en-US-GuyNeural"
+      fish_voice:
+        description: "Fish Audio voice id (empty = the saved FISH_VOICE_ID)"
+        default: ""
       rate:
-        description: "Voice speed (+0% normal, +35% fast, +50% very fast)"
-        default: "+35%"
+        description: "Voice speed (+17% = 1.17x)"
+        default: "+17%"
+
+permissions:
+  contents: write
 
 env:
   SUITE_REPO: https://github.com/hackerlolord/roblox-shorts-skill-suite
 
 jobs:
+  idea:
+    runs-on: ubuntu-latest
+    outputs:
+      idea: ${{ steps.pick.outputs.idea }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the idea (typed, or researched on the web)
+        id: pick
+        env:
+          TYPED: ${{ github.event.inputs.idea }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          if [ -n "$TYPED" ]; then
+            python3 -c "import json,os;json.dump({'idea':os.environ['TYPED'],'keywords':[]},open('idea.json','w'))"
+          else
+            python3 suite_studio/research_idea.py idea.json data/posted.json
+          fi
+          echo "idea=$(python3 -c "import json;print(json.load(open('idea.json'))['idea'].replace(chr(10),' '))")" >> "$GITHUB_OUTPUT"
+          cat idea.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idea
+          path: idea.json
+
   plan:
+    needs: idea
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -42,7 +80,7 @@ jobs:
         run: node setup.mjs
       - name: Model writes the story, engine checks it
         env:
-          IDEA: ${{ github.event.inputs.idea }}
+          IDEA: ${{ needs.idea.outputs.idea }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python3 suite_studio/generate.py "$IDEA" suite/skill/template 3
@@ -50,8 +88,10 @@ jobs:
         env:
           VOICE: ${{ github.event.inputs.voice }}
           RATE: ${{ github.event.inputs.rate }}
+          FISH_VOICE: ${{ github.event.inputs.fish_voice || secrets.FISH_VOICE_ID || vars.FISH_VOICE_ID }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
         run: |
-          python3 suite_studio/voice_fit.py suite/skill/template "${VOICE:-en-US-GuyNeural}" "${RATE:-+35%}"
+          python3 suite_studio/voice_fit.py suite/skill/template "${VOICE:-en-US-GuyNeural}" "${RATE:-+17%}" "$FISH_VOICE"
           cd suite/skill/template
           node voice.mjs import-audio narration.wav
           cd ../../..
@@ -171,7 +211,7 @@ jobs:
           cat list.txt
           ffmpeg -v error -y -f concat -safe 0 -i list.txt -c copy silent.mp4
           ffprobe -v error -show_entries format=duration -of csv=p=0 silent.mp4
-      - name: Add voice and music
+      - name: Add voice, music and the quality improver
         working-directory: suite/skill/template
         run: |
           PUPPETEER_SKIP_DOWNLOAD=1 npm install --no-fund --no-audit
@@ -182,3 +222,64 @@ jobs:
         with:
           name: final-video
           path: final.mp4
+
+  caption:
+    needs: [idea, merge]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: story-pack
+          path: pack
+      - uses: actions/download-artifact@v4
+        with:
+          name: idea
+          path: ideafile
+      - name: Write the caption and hashtags
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python3 suite_studio/make_caption.py pack/story.json ideafile/idea.json caption.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caption
+          path: caption.txt
+
+  publish:
+    needs: [idea, merge, caption]
+    if: ${{ (github.event_name == 'schedule' && vars.AUTO_PUBLISH == 'true') || github.event.inputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-video
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: caption
+          path: out
+      - name: Post to Instagram
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_API_HOST: ${{ secrets.IG_API_HOST }}
+        run: python3 suite_studio/ig_publish.py out/final.mp4 out/caption.txt result.json
+      - name: Remember the idea (so it is never repeated)
+        env:
+          IDEA: ${{ needs.idea.outputs.idea }}
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+          p = 'data/posted.json'
+          d = json.load(open(p))
+          d.append({'date': datetime.date.today().isoformat(), 'idea': os.environ['IDEA'], 'result': json.load(open('result.json'))})
+          json.dump(d, open(p, 'w'), indent=1)
+          PY
+          git config user.name "craftee-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add data/posted.json
+          git commit -m "posted: remember idea" || true
+          git pull --rebase origin main || true
+          git push || true

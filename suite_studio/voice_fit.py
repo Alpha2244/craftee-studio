@@ -8,6 +8,7 @@ from pathlib import Path
 T = Path(sys.argv[1]).resolve()
 VOICE = sys.argv[2] if len(sys.argv) > 2 else "en-US-GuyNeural"
 RATE = sys.argv[3] if len(sys.argv) > 3 else "+35%"
+FISH_ID = sys.argv[4] if len(sys.argv) > 4 else ""   # Fish Audio voice model id (the last part of the fish.audio/m/<id> link)
 story = json.loads((T / "story.json").read_text(encoding="utf-8"))
 lines = [str(b["line"]) for b in story["beats"]]
 tmp = Path(tempfile.mkdtemp())
@@ -39,7 +40,41 @@ async def edge(i, text):
     return out
 
 
+def fish(i, text):
+    """Fish Audio free API (model s2.1-pro-free). Key only from the FISH_API_KEY secret. Returns mp3 path or None."""
+    import os, json as _j, urllib.request, urllib.error
+    key = os.environ.get("FISH_API_KEY", "")
+    if not (key and FISH_ID):
+        return None
+    try:
+        speed = max(0.5, min(2.0, 1 + float(RATE.replace("%", "").replace("+", "")) / 100))
+    except ValueError:
+        speed = 1.0
+    body = {"text": text, "reference_id": FISH_ID, "format": "mp3", "latency": "normal", "prosody": {"speed": speed}}
+    req = urllib.request.Request("https://api.fish.audio/v1/tts", data=_j.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "model": "s2.1-pro-free"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                data = r.read()
+            if len(data) > 800:
+                out = tmp / f"l{i}.mp3"
+                out.write_bytes(data)
+                return out
+        except urllib.error.HTTPError as e:
+            print(f"fish line {i}: HTTP {e.code}", flush=True)
+            if e.code in (401, 402, 403, 404, 422):   # key, credit or voice id problem: do not keep trying
+                return None
+        except Exception as e:  # noqa: BLE001
+            print(f"fish line {i}: {str(e)[:80]}", flush=True)
+        import time; time.sleep(3)
+    return None
+
+
 def one(i, text):
+    p = fish(i, text)
+    if p:
+        return p
     try:
         p = asyncio.run(edge(i, text))
         if p.exists() and p.stat().st_size > 800:

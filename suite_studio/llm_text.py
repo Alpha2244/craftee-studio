@@ -13,7 +13,7 @@ def _post(url, payload, headers=None, timeout=300):
         return json.loads(r.read().decode())
 
 
-def ask_text(messages, temperature=0.7, max_tokens=60000):
+def ask_text(messages, temperature=0.7, max_tokens=60000, search=False):
     """messages = [("user", text), ("model", text), ...]. Returns (text, provider_name)."""
     errs = []
     models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite").split(",") if m.strip()]
@@ -22,10 +22,12 @@ def ask_text(messages, temperature=0.7, max_tokens=60000):
         for m in models:
             for attempt in range(2):
                 try:
-                    d = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={os.environ['GEMINI_API_KEY']}",
-                              {"contents": contents, "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}})
+                    payload = {"contents": contents, "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}}
+                    if search:
+                        payload["tools"] = [{"google_search": {}}]
+                    d = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={os.environ['GEMINI_API_KEY']}", payload)
                     text = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
-                    if len(text.strip()) > 200:
+                    if len(text.strip()) > 60:
                         return text, f"gemini:{m}"
                     errs.append(f"gemini:{m}: empty answer")
                     break
@@ -45,7 +47,7 @@ def ask_text(messages, temperature=0.7, max_tokens=60000):
                       {"model": os.environ.get("OPENROUTER_TEXT_MODEL", "openrouter/free"), "temperature": temperature, "max_tokens": 30000, "messages": msgs},
                       {"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"]})
             text = d["choices"][0]["message"]["content"] or ""
-            if len(text.strip()) > 200:
+            if len(text.strip()) > 60:
                 return text, "openrouter"
             errs.append("openrouter: empty answer")
         except Exception as e:  # noqa: BLE001

@@ -55,8 +55,10 @@ HARD RULES
    Build places with world({{...}}), indoor({{...}}) rooms, or by hand with box()/sign()/mat() like the example.
 8. Every shot must have at least one character in it, aimed with d.shot(...) (or d.allowEmpty() for a thing-only shot).
    Keep people at least 4.4 studs apart, nobody inside a prop, wall or each other, nothing between camera and subject.
-9. Cut inside lines (2-3 sub-shots with d.cut) and change place often, like real Roblox reels: several places, close-ups of
-   the key object, short shots. Show every action the line names.
+9. FAST EDITING like the real reels (median shot only 1.3-1.5 seconds, nothing longer than 2.5 s): cut INSIDE every line with d.cut
+   into 2-4 sub-shots, change the PLACE at least every 2 lines (many different places, street, rooms, sky, rooftop, kitchen...),
+   and insert quick close-ups of the key object or reaction between people shots. Vary the angles (face, medium, wide, low, over the
+   shoulder, object close-up). Show every action the line names. Slow static scenes are a failure.
 10. The file must be valid JavaScript (ES module), with `export default {{ async create(...) {{...}}, update(env) {{...}}, overlay(env) {{...}} }}`.
 
 ===== REAL REELS BY THIS CHANNEL (style reference) =====
