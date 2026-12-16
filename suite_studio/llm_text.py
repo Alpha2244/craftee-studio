@@ -32,6 +32,12 @@ def _openai_style(url, key, model, messages, temperature, label):
     raise RuntimeError("empty answer")
 
 
+class _Errs(list):
+    def append(self, x):
+        print('  tried ->', x, flush=True)
+        super().append(x)
+
+
 def _try_gemini(messages, temperature, max_tokens, search, errs):
     import re
     models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite,gemini-2.0-flash,gemini-flash-latest,gemini-flash-lite-latest").split(",") if m.strip()]
@@ -39,7 +45,7 @@ def _try_gemini(messages, temperature, max_tokens, search, errs):
     if not keys:
         return None
     contents = [{"role": "user" if r == "user" else "model", "parts": [{"text": t}]} for r, t in messages]
-    for rnd in range(4):
+    for rnd in range(1 if search else 4):
         for ki, key in enumerate(keys):
             for m in models:
                 try:
@@ -63,7 +69,7 @@ def _try_gemini(messages, temperature, max_tokens, search, errs):
                     errs.append(f"gemini#{ki + 1}:{m}: HTTP {e.code} {detail} {('limit ' + val.group(1)) if val else ''}".strip())
                 except Exception as e:  # noqa: BLE001
                     errs.append(f"gemini#{ki + 1}:{m}: {str(e)[:80]}")
-        if rnd < 3 and any("HTTP 429" in x or "HTTP 503" in x or "HTTP 500" in x for x in errs[-60:]) and not any("PerDay" in x for x in errs[-60:]):
+        if not search and rnd < 3 and any("HTTP 429" in x or "HTTP 503" in x or "HTTP 500" in x for x in errs[-60:]) and not any("PerDay" in x for x in errs[-60:]):
             wait = 65 + 30 * rnd
             print(f"Gemini is busy/limited; cooling down {wait} s then trying again (round {rnd + 2}/4)", flush=True)
             time.sleep(wait)
@@ -74,12 +80,12 @@ def _try_gemini(messages, temperature, max_tokens, search, errs):
 
 def ask_text(messages, temperature=0.7, max_tokens=60000, search=False):
     last = None
-    for rnd in range(2):
+    for rnd in range(1 if search else 2):
         try:
             return _ask_once(messages, temperature, max_tokens, search)
         except RuntimeError as e:
             last = e
-            if 'no API key' in str(e) or rnd == 1:
+            if 'no API key' in str(e) or rnd == 1 or search:
                 break
             print('every provider failed; cooling down 70 s, then one more full pass', flush=True)
             time.sleep(70)
@@ -90,7 +96,7 @@ def _ask_once(messages, temperature=0.7, max_tokens=60000, search=False):
     """messages = [("user", text), ("model", text), ...]. Returns (text, provider_name).
     Order: Mistral first when a key exists (its free tier takes big prompts), then Gemini (all keys/models), then OpenRouter.
     Set LLM_ORDER=gemini,mistral,openrouter to change it. Web-search calls always go to Gemini only."""
-    errs = []
+    errs = _Errs()
     order = [x.strip() for x in os.environ.get("LLM_ORDER", "mistral,gemini,openrouter").split(",")]
     if search:
         order = ["gemini"]
