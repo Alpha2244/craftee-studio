@@ -84,7 +84,7 @@ HARD RULES
    Add "caption": {{"words": 2, "keyColors": ["#3fd04b"]}} (white words, one green key word) and a "keys" list of the important words.
    Include a "places" plan like the example (name, lines, build, why for hand-built).
 6. The scene file's overlay MUST call captions(env) (as in the example) so the words show on screen.
-7. Use ONLY tools in api.md. Do NOT use pf.mjs commands, "node pf.mjs get", or individual Polyfork model ids (nothing can be searched while you write).
+7. Use ONLY tools in api.md. d.shot kinds are ONLY: face, medium, wide, low, top, ots, two (there is NO "closeUp" kind; for close-ups use d.closeUp(c, ...) or d.shot("face", ...)). Do NOT use pf.mjs commands, "node pf.mjs get", or individual Polyfork model ids (nothing can be searched while you write).
 {kit_rule()}8. Every shot must have at least one character in it, aimed with d.shot(...) (or d.allowEmpty() for a thing-only shot).
    Keep people at least 4.4 studs apart, nobody inside a prop, wall or each other, nothing between camera and subject.
 9. Camera, shots, cuts, characters, outfits, places and animation: do it exactly the way the two WORKING examples and look.md do it. Copy their
@@ -225,7 +225,22 @@ def visual_review(story) -> list:
     return bad[:12]
 
 
+def write_files(story, js):
+    (T / "story.json").write_text(json.dumps({**story, "beats": [{k: v for k, v in b.items() if k != "show"} for b in story["beats"]]}, indent=1), encoding="utf-8")  # "show" is for the reviewer only
+    (T / "scenes").mkdir(exist_ok=True)
+    (T / "scenes" / "story.js").write_text(js, encoding="utf-8")
+
+
+def repair(js: str) -> str:
+    """Fix the mistakes the writer model makes again and again, so they never cost a whole attempt."""
+    js = re.sub(r"(d\.shot\(\s*)(['\"])(?:closeUp|closeup|close-up|close|medium-close|mcu|cu)\2", r"\1'face'", js)
+    js = re.sub(r"(d\.shot\(\s*)(['\"])(?:wideShot|establishing|full|long)\2", r"\1'wide'", js)
+    return js
+
+
 KITFAILS = [0]
+PASSING = [None]
+REVIEWS = [0]
 
 
 def main():
@@ -245,9 +260,8 @@ def main():
                 break
             msgs += [("model", "(invalid answer)"), ("user", f"Your answer could not be used: {str(e)[:400]}. Send the three blocks again, complete.")]
             continue
-        (T / "story.json").write_text(json.dumps({**story, "beats": [{k: v for k, v in b.items() if k != "show"} for b in story["beats"]]}, indent=1), encoding="utf-8")  # "show" is for the reviewer only
-        (T / "scenes").mkdir(exist_ok=True)
-        (T / "scenes" / "story.js").write_text(js, encoding="utf-8")
+        js = repair(js)
+        write_files(story, js)
         # remove example voice leftovers
         for f in ("voice",):
             pass
@@ -273,7 +287,9 @@ def main():
             print("PASSED the engine check", flush=True)
             if probs:
                 print("(remaining notes are frame-check warnings only)", flush=True)
-            vis = visual_review(story)
+            PASSING[0] = (story, js, [p for p in probs if not p.startswith(("VISUAL", "ACTION"))])
+            vis = visual_review(story) if REVIEWS[0] < 2 else []
+            REVIEWS[0] += 1
             if len(vis) < 2 or attempt == TRIES:
                 break
             probs = probs + vis
@@ -288,6 +304,10 @@ def main():
     if not best:
         sys.exit("no usable story was produced")
     story, js, probs = best
+    if PASSING[0] and [p for p in probs if re.search(r"KITFAIL|FAIL|\[page\]|Error|PLACES:|Cannot|not defined|nexpected", p)]:
+        print("the last try broke something; going back to the last version that passed the engine check", flush=True)
+        story, js, probs = PASSING[0]
+        write_files(story, js)
     fatal_left = [p for p in probs if re.search(r"KITFAIL|FAIL|\[page\]|Error|PLACES:|Cannot|not defined|nexpected", p)]
     Path(T / "gen_report.txt").write_text("\n".join(probs), encoding="utf-8")
     if fatal_left:

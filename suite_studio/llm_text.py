@@ -97,6 +97,9 @@ def _ask_once(messages, temperature=0.7, max_tokens=60000, search=False):
     Order: Mistral first when a key exists (its free tier takes big prompts), then Gemini (all keys/models), then OpenRouter.
     Set LLM_ORDER=gemini,mistral,openrouter to change it. Web-search calls always go to Gemini only."""
     errs = _Errs()
+    if not globals().get("_SHOWN"):
+        globals()["_SHOWN"] = True
+        print(f"keys seen: gemini={len(_gemini_keys())} mistral={'yes' if os.environ.get('MISTRAL_API_KEY') else 'NO'} openrouter={'yes' if os.environ.get('OPENROUTER_API_KEY') else 'NO'}", flush=True)
     order = [x.strip() for x in os.environ.get("LLM_ORDER", "mistral,gemini,openrouter").split(",")]
     if search:
         order = ["gemini"]

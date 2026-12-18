@@ -1,0 +1,3 @@
+Roblox Shorts Skill Suite (MIT license, see LICENSE) by hackerlolord
+Copied from https://github.com/hackerlolord/roblox-shorts-skill-suite at commit 40da0cb1ade108bcf2ea47c41d483ebaacdc4f1f (2026-12-02).
+Kept here so the workflow no longer depends on that repo staying online. Third-party code: it only ever runs on GitHub Actions workers.
