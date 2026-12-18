@@ -21,7 +21,7 @@ on:
         default: ""
       rate:
         description: "Voice speed (+17% = 1.17x)"
-        default: "+17%"
+        default: "+13%"
 
 permissions:
   contents: write
