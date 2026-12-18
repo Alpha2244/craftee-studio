@@ -29,6 +29,39 @@ def samples(n=4) -> str:
     return "\n\n".join(f"--- real reel {i+1} ({s['duration']:.0f} s, {s['wps']} words/s) ---\n{s['text']}" for i, s in enumerate(items[:n]))
 
 
+
+KITS_FILE = Path(os.environ.get("KITS_FILE", ""))
+KIT_IDS: dict = {}
+
+
+def kit_catalog() -> dict:
+    """{kit id: title} from `node pf.mjs kits` (one 'id  Title' per line). Empty = kits are off for this run."""
+    if os.environ.get("KITS_OFF") == "1" or not KITS_FILE.name or not KITS_FILE.exists():
+        return {}
+    out = {}
+    for line in KITS_FILE.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.match(r"^([a-z0-9][a-z0-9_-]{5,})\s+(.+)$", line.strip())
+        if m:
+            out[m.group(1)] = m.group(2).strip()
+    return out
+
+
+def kit_rule() -> str:
+    global KIT_IDS
+    KIT_IDS = kit_catalog()
+    if not KIT_IDS:
+        return "   PLACE ORDER for every place: (1) a suite kit if one existed (none are available this run), (2) a place you build yourself by hand from box()/sign()/mat() when the story needs something special, (3) the suite library world({...}) / indoor({...}) rooms when your own build is not good or not needed. Do NOT use kitPlace or kits."
+    cat = "\n".join(f"     {k}  {t}" for k, t in KIT_IDS.items())
+    return ("   REAL PLACES FROM KITS: build each place from one of the Polyfork KITS below whenever one fits the place (school, hospital, cafe, farm, halloween,\n"
+            "   airport, coast, medieval village...). In api.md read 'Places from kits': `await loadKit('<kit-id>')` in create(), then\n"
+            "   `kitPlace({ kit: '<kit-id>', mode: 'room' | 'yard', seed: N, at: [x, 0, 0] })` (rooms far away from the street: x 300, 420, 540...), scene.add(place.root).\n"
+            "   Do NOT pass inside/outside/must/floor/walls lists (you cannot see the part ids): let the kit choose. Use ONLY kit ids from this catalog, copied exactly.\n"
+            "   PLACE ORDER for every place: (1) a kit from the catalog whenever one fits (\"build\": \"kit:<kit-id>\"); (2) if no kit fits, build the place yourself by hand from\n"
+            "   box()/sign()/mat() (\"build\": \"hand\" with a \"why\"); (3) if your own build is not possible or looks poor, use the suite library world()/indoor() rooms.\n"
+            "   Use a different kit for different places; give each kitPlace a different seed.\n"
+            "   KIT CATALOG (id  title):\n" + cat)
+
+
 def build_prompt() -> str:
     return f"""You write a new vertical Roblox-style short for the "Roblox Shorts" engine (three.js, deterministic scenes).
 Everything you need is below: the engine docs, the script guide, the look rules and one complete WORKING example.
@@ -51,14 +84,20 @@ HARD RULES
    Add "caption": {{"words": 2, "keyColors": ["#3fd04b"]}} (white words, one green key word) and a "keys" list of the important words.
    Include a "places" plan like the example (name, lines, build, why for hand-built).
 6. The scene file's overlay MUST call captions(env) (as in the example) so the words show on screen.
-7. Use ONLY tools in api.md. Do NOT use pf.mjs, kitPlace, kits, or "Real models" (no network at render time).
-   Build places with world({{...}}), indoor({{...}}) rooms, or by hand with box()/sign()/mat() like the example.
-8. Every shot must have at least one character in it, aimed with d.shot(...) (or d.allowEmpty() for a thing-only shot).
+7. Use ONLY tools in api.md. Do NOT use pf.mjs commands, "node pf.mjs get", or individual Polyfork model ids (nothing can be searched while you write).
+{kit_rule()}8. Every shot must have at least one character in it, aimed with d.shot(...) (or d.allowEmpty() for a thing-only shot).
    Keep people at least 4.4 studs apart, nobody inside a prop, wall or each other, nothing between camera and subject.
 9. Camera, shots, cuts, characters, outfits, places and animation: do it exactly the way the two WORKING examples and look.md do it. Copy their
    helper calls, camera distances, lens values and framing patterns literally and change only the story content (who, where, what happens).
    Do not invent your own camera rules or framings.
 10. The file must be valid JavaScript (ES module), with `export default {{ async create(...) {{...}}, update(env) {{...}}, overlay(env) {{...}} }}`.
+11. THE PICTURE MUST SHOW WHAT THE LINE SAYS. Give every beat in story.json a "show" field: one plain sentence of what must be visible while the line is spoken
+   (who, their pose, what is in their hands, where). Example: "the mayor sits on the sofa holding a popcorn box, the others sit beside him". Then build exactly that in
+   the scene code and keep it on screen for the whole line, with a shot that frames it (d.shot 'wide' or 'two' when several people are involved, never one standing person
+   when the line is about a group). Abstract lines (a dream, a hologram, a memory) need a visible picture: show the sleeper in bed, then a bright panel/sign or burst above them.
+   HOW (use these, they are in api.md): sitting = a box seat as a prop, the character placed on top of it with c.pose({{ legL: [90, 0], legR: [90, 0] }}); holding = place a prop
+   at the hand every frame (api.md, 'Hold something in a hand') with the arm raised; sleeping = a bed box, the character lying on it (c.root.rotation.x = D(-90) at the bed's
+   height; then check the stills), c.setFace('sleep'); a group = every named person is in the shot, doing something, never all standing in a row.
 
 ===== REAL REELS BY THIS CHANNEL (style reference) =====
 {samples()}
@@ -136,27 +175,57 @@ def problems(out: str):
     return uniq[:30]
 
 
+
+def fetch_kits(story, js) -> list:
+    """Download every kit the story uses (node pf.mjs place <id>). Returns problem lines; empty = fine."""
+    if not KIT_IDS:
+        return []
+    ids = set(re.findall(r"loadKit\(\s*['\"]([^'\"]+)['\"]", js))
+    ids |= {str(pl.get("build", ""))[4:] for pl in story.get("places", []) if str(pl.get("build", "")).startswith("kit:")}
+    bad = []
+    for i in sorted(ids):
+        if i not in KIT_IDS:
+            bad.append(f"KITFAIL: kit id '{i}' is not in the catalog; copy an id exactly from the KIT CATALOG or build that place another way")
+            continue
+        if (T / "models" / "kits" / f"{i}.json").exists():
+            continue
+        code, out = run(["node", "pf.mjs", "place", i], 600)
+        if code != 0 or not (T / "models" / "kits" / f"{i}.json").exists():
+            print(f"kit {i} download failed: {out[-300:]}", flush=True)
+            bad.append(f"KITFAIL: kit '{i}' could not be downloaded; use a different kit or world()/indoor()/hand-built boxes for that place")
+        else:
+            print(f"kit {i}: downloaded", flush=True)
+    return bad
+
+
 def visual_review(story) -> list:
     """The suite's own step 6: someone LOOKS at the stills sheet. A vision model does it; failure to review is never fatal."""
     sheet = T / "stills" / "sheet.jpg"
     if not sheet.exists() or os.environ.get("VISUAL_REVIEW", "1") == "0":
         return []
     lines = [b["line"] for b in story["beats"]]
+    shows = [b.get("show", "") for b in story["beats"]]
     q = ("This picture is a contact sheet: one still from each beat of a Roblox-style vertical short, in reading order (left to right, top to bottom), "
-         f"{len(lines)} beats. Beat lines:\n" + "\n".join(f"{i+1}. {l}" for i, l in enumerate(lines)) +
-         "\n\nList ONLY real framing defects, one per line, as `VISUAL beat N: problem`. Real defects: the character's face is not visible or is cut off; "
-         "only legs/torso/furniture/a wall fills the frame; the frame is mostly empty or dark; the camera is inside an object; the action named in the line "
-         "is not visible. Do not comment on art style. If everything is fine answer exactly: OK")
+         f"{len(lines)} beats. For each beat, the narration line and what must be visible:\n" +
+         "\n".join(f"{i+1}. LINE: {l} | MUST SHOW: {shows[i] or '(not stated)'}" for i, l in enumerate(lines)) +
+         "\n\nReport problems, one per line. Two kinds only.\n"
+         "`ACTION beat N: <what is missing>`: the still does not show what the line / MUST SHOW says (people standing when they should sit or sleep, "
+         "an empty hand instead of the named object, someone missing from a group, the named thing not visible).\n"
+         "`VISUAL beat N: <problem>`: the face is not visible or is cut off; only legs/torso/furniture/a wall fills the frame; the frame is mostly empty or dark; the camera is inside an object.\n"
+         "Do not comment on art style. A single still can miss an action that happens later in the line: only report what is clearly wrong. If everything is fine answer exactly: OK")
     try:
         ans = ask_vision(q, str(sheet))
     except Exception as e:  # noqa: BLE001
         print("visual review skipped:", str(e)[:200], flush=True)
         return []
-    bad = [l.strip() for l in ans.splitlines() if l.strip().startswith("VISUAL")]
+    bad = [l.strip() for l in ans.splitlines() if l.strip().startswith(("VISUAL", "ACTION"))]
     print(f"visual review: {len(bad)} defect line(s)", flush=True)
     for l in bad[:12]:
         print("   ", l, flush=True)
     return bad[:12]
+
+
+KITFAILS = [0]
 
 
 def main():
@@ -176,29 +245,40 @@ def main():
                 break
             msgs += [("model", "(invalid answer)"), ("user", f"Your answer could not be used: {str(e)[:400]}. Send the three blocks again, complete.")]
             continue
-        (T / "story.json").write_text(json.dumps(story, indent=1), encoding="utf-8")
+        (T / "story.json").write_text(json.dumps({**story, "beats": [{k: v for k, v in b.items() if k != "show"} for b in story["beats"]]}, indent=1), encoding="utf-8")  # "show" is for the reviewer only
         (T / "scenes").mkdir(exist_ok=True)
         (T / "scenes" / "story.js").write_text(js, encoding="utf-8")
         # remove example voice leftovers
         for f in ("voice",):
             pass
-        code, out = run(["node", "render.mjs", "stills"], 1200)
-        probs = problems(out)
+        kitbad = fetch_kits(story, js)
+        if kitbad:
+            KITFAILS[0] += 1
+            if KITFAILS[0] >= 2 and KIT_IDS:      # kits keep failing: give up on them, the video still gets made
+                KIT_IDS.clear()
+                os.environ["KITS_OFF"] = "1"
+                kitbad.append("From now on do NOT use kits at all (no loadKit/kitPlace, no kit: places): use world(), indoor() and hand-built boxes only.")
+            code, out = 1, "\n".join(kitbad)
+            probs = kitbad
+            print("kit problems:", *kitbad, sep="\n   ", flush=True)
+        else:
+            code, out = run(["node", "render.mjs", "stills"], 1200)
+            probs = problems(out)
         print(f"stills exit {code}, {len(probs)} problem line(s)", flush=True)
         for p in probs:
             print("   ", p, flush=True)
         best = (story, js, probs)
-        fatal = [p for p in probs if re.search(r"FAIL|\[page\]|Error|PLACES:|Cannot|not defined|nexpected", p)] or ([f"exit code {code}"] if code not in (0,) else [])
+        fatal = [p for p in probs if re.search(r"KITFAIL|FAIL|\[page\]|Error|PLACES:|Cannot|not defined|nexpected", p)] or ([f"exit code {code}"] if code not in (0,) else [])
         if not fatal:
             print("PASSED the engine check", flush=True)
             if probs:
                 print("(remaining notes are frame-check warnings only)", flush=True)
             vis = visual_review(story)
-            if len(vis) < 3 or attempt == TRIES:
+            if len(vis) < 2 or attempt == TRIES:
                 break
             probs = probs + vis
-            out = out + "\nThe stills sheet was looked at by a reviewer. Fix these shots with the example's camera/framing patterns (face visible, subject centred, nothing dark filling the frame)."
-            best = (story, js, [p for p in probs if not p.startswith('VISUAL')])
+            out = out + "\nThe stills sheet was looked at by a reviewer. Fix these shots: ACTION lines mean the picture must really show what the line says (poses, held objects, every person of a group); VISUAL lines mean framing (face visible, subject centred, nothing dark filling the frame)."
+            best = (story, js, [p for p in probs if not p.startswith(('VISUAL', 'ACTION'))])
         if attempt == TRIES:
             print("still failing after the last try", flush=True)
             break
@@ -208,7 +288,7 @@ def main():
     if not best:
         sys.exit("no usable story was produced")
     story, js, probs = best
-    fatal_left = [p for p in probs if re.search(r"FAIL|\[page\]|Error|PLACES:|Cannot|not defined|nexpected", p)]
+    fatal_left = [p for p in probs if re.search(r"KITFAIL|FAIL|\[page\]|Error|PLACES:|Cannot|not defined|nexpected", p)]
     Path(T / "gen_report.txt").write_text("\n".join(probs), encoding="utf-8")
     if fatal_left:
         sys.exit("the story still has errors: " + " | ".join(fatal_left[:5]))

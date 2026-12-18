@@ -8,6 +8,7 @@ import { burstAt, resetBursts } from './burst.js'
 import { mouthAt } from './lipsync.js'
 import { report, banner } from './check.js'
 import { loadSurfaces } from './places.js'
+import { drift } from './motion.js'
 
 /** Load the caption font. Call once at the top of create(). */
 export async function loadFonts() {
@@ -217,7 +218,7 @@ export function direct(env, cast) {
     /** A quick squash and stretch in the first 0.2 s of a sub-shot. Call it after cut(). */
     pop(c) { log.push({ kind: 'pop', key: `pop:${index}:${d.n}:${c.name}`, at: lineStart + d.t0, name: c.name }); const q = cl(d.u / 0.2), b = c.root.scale.x; c.root.scale.y = b * (1 + 0.14 * Math.sin(q * Math.PI) * (1 - q)) },
     /** This character is the one speaking the line: their mouth follows the voice. */
-    talk(c) { c.talking = true; c.speak(speaking ? mouthAt(state.mouth, t) : null) },
+    talk(c) { c.talking = true; c.speak(speaking ? mouthAt(state.mouth, t) : null); if (!c.walking && !c.airborne && !state.noGest) { try { d.gest(c) } catch (e) { /* extra */ } } },
     /** Laughing body: arms out, head bobbing. */
     laugh(c, amt = 1) { c.pose({ armL: [20 * amt, 30 * amt], armR: [20 * amt, 30 * amt], head: [-10 + Math.sin(t * 18) * 5 * amt, 0, 0], torso: [-6 * amt, 0, 0] }) },
     /** A big number or word at the top of the frame for this moment (it covers the top 30 %). */
@@ -277,6 +278,7 @@ export function direct(env, cast) {
       { const on = cast.filter((c) => c.root.visible && !c.airborne && !c.touching && !c.riding && !c.standOn)   // crowd push-apart: bodies that overlap step aside
         for (let i = 0; i < on.length; i++) for (let j = i + 1; j < on.length; j++) { const A = on[i].root.position, B = on[j].root.position, need = 2.3 * (on[i].root.scale.x + on[j].root.scale.x) / 2, dx = B.x - A.x, dz = B.z - A.z, dd = Math.hypot(dx, dz)
           if (dd < need && Math.abs(A.y - B.y) < 2) { const push = (need - dd) / 2, ux = dd ? dx / dd : 1, uz = dd ? dz / dd : 0; A.x -= ux * push; A.z -= uz * push; B.x += ux * push; B.z += uz * push } } }
+      if (!state.insert && !d.noDrift && (typeof process === 'undefined' || process.env.FK_DRIFT !== '0')) { try { drift(camera, state.look, d.u, index * 3 + d.n, t, (typeof process !== 'undefined' && +process.env.FK_DRIFT) || 1) } catch (e) { /* motion is an extra: never stop a video for it */ } }
       for (const [s0, st, du] of state.shakes) { const a = t - s0; if (a >= 0 && a < du) { const k = st * (1 - a / du); camera.position.x += Math.sin(a * 83) * k; camera.position.y += Math.sin(a * 97 + 1) * k * 0.7; camera.position.z += Math.sin(a * 71 + 2) * k * 0.5 } }
       if (env.scene) for (const c of cast) { if (!c.root.visible || c.airborne || c.touching || c.riding) continue
         const p = c.root.position, [nx, nz] = clearSpot(env.scene, p.x, p.y, p.z, c.root.scale.x, c.root.rotation.y)

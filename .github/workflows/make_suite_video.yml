@@ -12,7 +12,7 @@ on:
       publish:
         description: "Post to Instagram when done?"
         type: boolean
-        default: false
+        default: true
       voice:
         description: "Backup voice (edge-tts name)"
         default: "en-US-GuyNeural"
@@ -81,8 +81,16 @@ jobs:
       - name: Engine setup
         working-directory: suite/skill/template
         run: node setup.mjs
+      - name: Polyfork kit catalog (optional; if it fails the video is made without kits)
+        working-directory: suite/skill/template
+        continue-on-error: true
+        run: |
+          timeout 120 node pf.mjs kits > "$GITHUB_WORKSPACE/kits.txt" || { echo "kit catalog unavailable, continuing without kits"; : > "$GITHUB_WORKSPACE/kits.txt"; }
+          echo "kits found: $(grep -c . "$GITHUB_WORKSPACE/kits.txt")"
       - name: Model writes the story, engine checks it
         env:
+          KITS_FILE: ${{ github.workspace }}/kits.txt
+          KITS_OFF: ${{ vars.KITS_OFF }}
           IDEA: ${{ needs.idea.outputs.idea }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
@@ -120,6 +128,7 @@ jobs:
             suite/skill/template/scenes/story.js
             suite/skill/template/voice
             !suite/skill/template/voice/cache
+            suite/skill/template/models
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -258,7 +267,7 @@ jobs:
 
   publish:
     needs: [idea, merge, caption]
-    if: ${{ (github.event_name == 'schedule' && vars.AUTO_PUBLISH == 'true') || github.event.inputs.publish == 'true' }}
+    if: ${{ (github.event_name == 'schedule' && vars.AUTO_PUBLISH != 'false') || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -271,12 +280,21 @@ jobs:
           name: caption
           path: out
       - name: Post to Instagram
+        id: post
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_API_HOST: ${{ secrets.IG_API_HOST }}
-        run: python3 suite_studio/ig_publish.py out/final.mp4 out/caption.txt result.json
+        run: |
+          if [ -z "$IG_ACCESS_TOKEN" ] || [ -z "$IG_USER_ID" ]; then
+            echo "::warning::Instagram secrets IG_ACCESS_TOKEN / IG_USER_ID are not set, so nothing was posted. The video is in the run's artifacts."
+            echo "posted=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 suite_studio/ig_publish.py out/final.mp4 out/caption.txt result.json
+          echo "posted=yes" >> "$GITHUB_OUTPUT"
       - name: Remember the idea (so it is never repeated)
+        if: steps.post.outputs.posted == 'yes'
         env:
           IDEA: ${{ needs.idea.outputs.idea }}
         run: |
